@@ -26,6 +26,8 @@ export class HtmlTinyMceFieldInterface extends CollectionFieldInterface {
     uiSchema: {
       type: 'string',
       'x-component': 'EditorTinyMCE',
+      'x-component-props': {},
+      'x-decorator-props': {},
     },
   };
   availableTypes = ['text', 'json', 'string'];
@@ -37,6 +39,7 @@ export class HtmlTinyMceFieldInterface extends CollectionFieldInterface {
       'x-component': 'CollectionSelect',
       'x-component-props': { filter: (collection) => collection?.options?.template === 'file' },
       'x-decorator': 'FormItem',
+      'x-decorator-props': {},
       default: '',
       'x-reactions': {
         fulfill: {
@@ -52,6 +55,8 @@ export class HtmlTinyMceFieldInterface extends CollectionFieldInterface {
       type: 'string',
       title: generateTemplate('Height'),
       'x-component': 'Input',
+      'x-component-props': {},
+      'x-decorator-props': {},
       'x-decorator': 'FormItem',
       default: '500px',
       'x-reactions': {
@@ -67,6 +72,8 @@ export class HtmlTinyMceFieldInterface extends CollectionFieldInterface {
       title: generateTemplate('Toolbar'),
       'x-component': 'Input.TextArea',
       'x-decorator': 'FormItem',
+      'x-component-props': {},
+      'x-decorator-props': {},
       default: defaultToolbar,
       'x-reactions': {
         fulfill: {
@@ -80,6 +87,7 @@ export class HtmlTinyMceFieldInterface extends CollectionFieldInterface {
   schemaInitialize(schema: ISchema, { block }) {
     if (['Table', 'Kanban'].includes(block)) {
       schema['x-component-props'] = schema['x-component-props'] || {};
+      schema['x-decorator-props'] = schema['x-decorator-props'] || {};
       schema['x-component-props']['ellipsis'] = true;
     }
   }

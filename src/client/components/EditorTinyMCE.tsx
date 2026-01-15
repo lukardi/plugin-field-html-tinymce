@@ -1,13 +1,17 @@
-import React, { useState, useRef, useMemo, useCallback } from "react";
+import React, { useState, useRef, useMemo, useCallback, ReactElement } from "react";
 import {
-    useAPIClient, usePlugin, useVariableOptions
+    useAPIClient, useVariableOptions
 } from '@nocobase/client';
 import { Editor as EditorComponent } from '@tinymce/tinymce-react';
 import { defaultMenu, defaultToolbar, RESOURCE_NAME, toolbarList, toolbarMap } from "../constants";
 import { FilePicker, FilePickerProps } from './FilePicker';
 import { URL_PUBLIC_LIB, isDev } from "../constants";
-import { Editor, TinyMCE } from "tinymce";
 import { wrappedContent } from "../utils";
+import { InitOptions } from "@tinymce/tinymce-react/lib/cjs/main/ts/components/Editor";
+import { FlowContextSelector, MetaTreeNode, useFlowContext } from '@nocobase/flow-engine';
+import { css } from '@emotion/css';
+
+import { Button, Card, Spin, Row, Col } from 'antd';
 
 const DEBUG = isDev();
 
@@ -24,34 +28,46 @@ function reactElementTextContent(element: React.ReactElement): string {
     return `${element}`;
 }
 
+const generateFormat = (title, t, style) => {
+    return {
+        selector: '*',
+        title, items: [
+            ...[0, 0.25, 0.5, 1, 1.5, 3].map((e, i) => (
+                { title: `${t}-${i}`, selector: '*', styles: { [style]: e + 'em' } }
+            )),
+        ]
+    };
+};
+
 export const EditorTinyMCE = (props: {
     fileCollection?: string,
     inline?: boolean,
     height?: string,
-    toolbar: string,
+    toolbar?: string,
     apiKey?: string,
     value?: string,
     initialValue?: string,
-    onChange: (value: string) => void,
+    onChange?: (value: string) => void,
     disabled?: boolean,
     readOnly?: boolean,
     ellipsis?: boolean,
     children?: React.JSX.Element,
     init?: { [key: string]: any },
-    editorRef?: React.MutableRefObject<Editor>,
-    scope?: ReturnType<typeof useVariableOptions>
+    editorRef?: React.MutableRefObject<EditorComponent['editor']>,
+    metaTree?: () => MetaTreeNode[]
 }) => {
-    const { value, onChange, init = {}, initialValue, scope: variableOptions, fileCollection } = props;
+    const { value, onChange, init = {}, initialValue, metaTree, fileCollection } = props;
     let { disabled, readOnly, inline, ellipsis } = props;
     const toolbar = props.toolbar || defaultToolbar;
-    const editorRef = useRef<Editor>(null);
+    const editorRef = useRef<EditorComponent['editor']>(null);
+    const liquidRef = useRef<HTMLDivElement>(null);
+    const [liquidCallback, setLiquidCallback] = useState(() => null);
     const apiClient = useAPIClient();
     const [filePickerProps, setFilePickerProps] = useState<FilePickerProps>({ active: false, });
-    const fileManagerPlugin: any = usePlugin('@nocobase/plugin-file-manager');
 
     //#region Handlers
 
-    const handlerContantChange = (content: string, editor: Editor) => {
+    const handlerContantChange = useCallback((content: string, editor: EditorComponent['editor']) => {
         if (DEBUG) console.log(`EditorTinyMCE: handlerContantChange`, content);
 
         if (onChange) {
@@ -66,7 +82,7 @@ export const EditorTinyMCE = (props: {
                 }
             }
         }
-    };
+    }, []);
 
     const handlerFilePicker = useCallback((
         cb: (newUrl: string, meta?: {}) => void,
@@ -88,53 +104,30 @@ export const EditorTinyMCE = (props: {
         });
     }, []);
 
-    const handlerUpload: Parameters<TinyMCE['init']>[0]['images_upload_handler'] = useCallback((blobInfo, progress) => new Promise((resolve, reject) => {
+    const handlerUpload: InitOptions['images_upload_handler'] = useCallback((blobInfo, progress) => new Promise((resolve, reject) => {
         if (DEBUG) console.log(`EditorTinyMCE: handlerUpload`);
-    
-        apiClient.resource(RESOURCE_NAME).check({
-            fileCollectionName: fileCollection,
-        }).then(({ data: checkData }) => {
-            if (!checkData?.data?.isSupportToUploadFiles) {
+
+        const file = blobInfo.blob();
+        const formData = new FormData();
+
+        formData.append('file', file);
+        formData.append('fileCollection', fileCollection);
+        apiClient.request({
+            url: `${RESOURCE_NAME}:upload`,
+            method: 'post',
+            data: formData,
+        }).then(({ data }) => {
+            if (!data) {
                 editorRef.current.notificationManager.open({
-                    text: 'Upload is not support',
+                    text: 'Response data is empty',
                     type: 'error'
                 });
-                reject('Upload is not support');
                 return;
             }
 
-            const file = blobInfo.blob();
+            if (DEBUG) console.log(`EditorTinyMCE: data`, data);
 
-            fileManagerPlugin.uploadFile({
-                file,
-                fileCollectionName: fileCollection,
-                storageId: checkData?.data?.storage?.id,
-                storageType: checkData?.data?.storage?.type,
-                storageRules: checkData?.data?.storage?.rules,
-            }).then(({ data, errorMessage }) => {
-                if (errorMessage) {
-                    editorRef.current.notificationManager.open({
-                        text: errorMessage,
-                        type: 'error'
-                    });
-                    return;
-                }
-
-                if (!data) {
-                    editorRef.current.notificationManager.open({
-                        text: 'Response data is empty',
-                        type: 'error'
-                    });
-                    return;
-                }
-
-                resolve(data.url);
-            }, (error) => {
-                editorRef.current.notificationManager.open({
-                    text: error.message,
-                    type: 'error'
-                });
-            });
+            resolve(data.url);
         }, (error) => {
             editorRef.current.notificationManager.open({
                 text: error.message,
@@ -159,7 +152,7 @@ export const EditorTinyMCE = (props: {
         return listOfPlugins.filter((item, index, array) => array.indexOf(item) === index); // rm duplicates
     }, [toolbar]);
 
-    const editorSetup = useCallback((editor: Editor) => {
+    const editorSetup = useCallback<InitOptions['setup']>((editor: EditorComponent['editor']) => {
         if (DEBUG) console.log(`EditorTinyMCE: editorSetup`);
 
         toolbarList.forEach((item) => {
@@ -171,139 +164,141 @@ export const EditorTinyMCE = (props: {
             init.setup(editor);
         };
 
-        if (variableOptions) {
-            if (DEBUG) console.log(`EditorTinyMCE: editorSetup: setup variableOptions`, variableOptions);
+        if (metaTree) {
+            if (DEBUG) console.log(`EditorTinyMCE: editorSetup: setup variableOptions`, metaTree());
 
-            class VariableItem {
-                // Label, key
+            // class VariableItem {
+            //     // Label, key
 
-                value: string;
-                key: string;
-                label: any;
-                disabled?: boolean;
-                _label: string;
+            //     name: string;
+            //     title: string;
+            //     _label: string;
 
-                getId() { return `nocoVar[${this.getPathKey()}]`; }
-                getKey() { return this.value; }
-                getPathKey() {
-                    return (this._parent ? this._parent.getPathKey() + '.' : '') + this.getKey();
-                }
-                getLabel() {
-                    if (!this._label) {
-                        if (React.isValidElement<any>(this.label)) {
-                            this._label = reactElementTextContent(this.label);
-                        } else {
-                            this._label = this.label;
-                        }
-                    }
+            //     getId() { return `nocoVar[${this.getPathKey()}]`; }
+            //     getKey() { return this.name; }
+            //     getPathKey() {
+            //         return (this._parent ? this._parent.getPathKey() + '.' : 'ctx.') + this.getKey();
+            //     }
+            //     getLabel() {
+            //         if (!this._label) {
+            //             if (React.isValidElement<any>(this.title)) {
+            //                 this._label = reactElementTextContent(this.title);
+            //             } else {
+            //                 this._label = this.title;
+            //             }
+            //         }
 
-                    return this._label;
-                }
-                isEnabled() { return !this.disabled }
+            //         return this._label;
+            //     }
 
-                // Subitems
+            //     disabled: boolean | (() => boolean);
+            //     isEnabled() { return !(typeof this.disabled === 'function' ? this.disabled() : this.disabled) }
 
-                isLeaf?: boolean;
-                loadChildren?: (item: VariableItem) => void | Promise<void>;
-                children?: any[];
-                _parent: VariableItem = null;
-                _isLoading = false;
+            //     // Subitems
 
-                hasChildren() {
-                    if (this.isLeaf) return false;
+            //     type: 'object' | 'string';
+            //     children: (() => Promise<any[]>) | any[];
+            //     _parent: VariableItem = null;
+            //     _isLoading = false;
 
-                    if ('children' in this) return true;
-                    else if ('loadChildren' in this) return true;
+            //     hasChildren() {
+            //         if (this.children) return true;
+            //         return false;
+            //     }
+            //     isLoading() { return this._isLoading; }
+            //     prepareChildren(parent: VariableItem = null) {
+            //         if (Array.isArray(this.children)) {
+            //             for (let child of this.children) {
+            //                 Object.setPrototypeOf(child, VariableItem.prototype);
+            //                 child._parent = parent;
+            //             }
+            //         }
+            //     }
+            //     prepareChildrenCallback(callback?: (item: VariableItem) => void) {
+            //         if (!this._isLoading && typeof this.children === 'function') {
+            //             this._isLoading = true;
 
-                    return false;
-                }
+            //             const promise = this.children();
 
-                isLoading() { return this._isLoading; }
-                prepareChildren(parent: VariableItem = null) {
-                    if (Array.isArray(this.children)) {
-                        for (let child of this.children) {
-                            Object.setPrototypeOf(child, VariableItem.prototype);
-                            child._parent = parent;
-                        }
-                    }
-                }
-                prepareChildrenCallback(callback?: (item: VariableItem) => void) {
-                    if (typeof this.loadChildren === 'function' && !this._isLoading) {
-                        this._isLoading = true;
+            //             if (promise instanceof Promise) {
+            //                 promise.then((children) => {
+            //                     this.children = children;
+            //                     this._isLoading = false;
+            //                     this.prepareChildren(this);
+            //                     callback?.(this);
+            //                 });
+            //             }
+            //         } else {
+            //             this.prepareChildren(this);
+            //             callback?.(this);
+            //         }
+            //     }
+            // }
 
-                        const result = this.loadChildren(this);
+            // const parseVariableItem = (item: VariableItem, maxDeep = 5) => {
+            //     Object.setPrototypeOf(item, VariableItem.prototype);
 
-                        if (result && result?.then) {
-                            result.then(() => {
-                                delete this.loadChildren;
-                                this._isLoading = false;
-                                this.prepareChildren(this);
-                                callback?.(this);
-                            });
-                        } else {
-                            delete this.loadChildren;
-                            this._isLoading = false;
-                            this.prepareChildren(this);
-                            callback?.(this);
-                        }
-                    } else {
-                        this.prepareChildren(this);
-                        callback?.(this);
-                    }
-                }
-            }
+            //     if (item.hasChildren()) {
+            //         item.prepareChildrenCallback((item: VariableItem) => {
+            //             const submenuItems = [];
 
-            const parseVariableItem = (item: VariableItem) => {
-                Object.setPrototypeOf(item, VariableItem.prototype);
+            //             if (Array.isArray(item.children) && maxDeep > 0)
+            //                 for (let child of item.children) {
+            //                     const childId = parseVariableItem(child, maxDeep - 1);
 
-                if (item.hasChildren()) {
-                    item.prepareChildrenCallback((item: VariableItem) => {
-                        const submenuItems = [];
+            //                     submenuItems.push(childId);
+            //                 }
 
-                        if (item.children)
-                            for (let child of item.children) {
-                                const childId = parseVariableItem(child);
+            //             if (submenuItems.length === 0) {
+            //                 submenuItems.push({
+            //                     type: 'togglemenuitem',
+            //                     text: item.isLoading() ? 'Loading ...' : 'No items',
+            //                     enabled: false,
+            //                     onAction: () => null,
+            //                 });
+            //             }
 
-                                submenuItems.push(childId);
-                            }
+            //             editor.ui.registry.addNestedMenuItem(item.getId(), {
+            //                 type: 'nestedmenuitem',
+            //                 text: item.getLabel(),
+            //                 enabled: item.isEnabled(),
+            //                 getSubmenuItems: () => submenuItems
+            //             });
+            //         });
+            //     } else {
+            //         editor.ui.registry.addMenuItem(item.getId(), {
+            //             type: 'menuitem',
+            //             text: item.getLabel(),
+            //             enabled: item.isEnabled(),
+            //             onAction: () => editor.insertContent(`{{${item.getPathKey()}}}`)
+            //         });
+            //     }
 
-                        if (submenuItems.length === 0) {
-                            submenuItems.push({
-                                type: 'togglemenuitem',
-                                text: item.isLoading() ? 'Loading ...' : 'No items',
-                                enabled: false,
-                                onAction: () => null,
-                            });
-                        }
+            //     return item.getId();
+            // };
 
-                        editor.ui.registry.addNestedMenuItem(item.getId(), {
-                            type: 'nestedmenuitem',
-                            text: item.getLabel(),
-                            enabled: item.isEnabled(),
-                            getSubmenuItems: () => submenuItems
-                        });
-                    });
-                } else {
-                    editor.ui.registry.addMenuItem(item.getId(), {
-                        type: 'menuitem',
-                        text: item.getLabel(),
-                        enabled: item.isEnabled(),
-                        onAction: () => editor.insertContent(`{{${item.getPathKey()}}}`)
-                    });
-                }
+            // const firetLevelMenu = metaTree().map((item: any) => parseVariableItem(item));
 
-                return item.getId();
-            };
-
-            const firetLevelMenu = variableOptions.map((item: any) => parseVariableItem(item));
+            // console.log(firetLevelMenu);
 
             // Add variable Btn
 
             editor.ui.registry.addIcon('nocobaseVariables', `<span style='font-size: 1.6em; font-weight: bold; font-style: italic; font-family: "New York", "Times New Roman", Times, serif;'>x</span>`);
-            editor.ui.registry.addMenuButton('nocobaseVariables', {
+            // editor.ui.registry.addMenuButton('nocobaseVariables', {
+            //     icon: 'nocobaseVariables',
+            //     tooltip: 'Nocobase Variables',
+            //     fetch: (callback, context, api) => callback(firetLevelMenu),
+            // });
+            editor.ui.registry.addButton('nocobaseLiquid', {
                 icon: 'nocobaseVariables',
-                tooltip: 'Nocobase Variables',
-                fetch: (callback, context, api) => callback(firetLevelMenu),
+                tooltip: 'Nocobase Liquid',
+                onAction() {
+                    setLiquidCallback(() => ((liquidVariable: string) => {
+                        if (!liquidVariable) return;
+                        editor.insertContent(liquidVariable);
+                    }));
+                    liquidRef.current.querySelector('button').click();
+                },
             });
         }
 
@@ -323,6 +318,7 @@ export const EditorTinyMCE = (props: {
         });
     }, []);
 
+
     //#endregion
 
     if (ellipsis || disabled) {
@@ -331,22 +327,12 @@ export const EditorTinyMCE = (props: {
         return <div className="mce-content-body" dangerouslySetInnerHTML={{ __html: value }} />
     }
 
-    const genFormat = (title, t, style) => {
-        return {
-            title, items: [
-                ...[0, 0.25, 0.5, 1, 1.5, 3].map((e, i) => (
-                    { title: `${t}-${i}`, selector: '*', styles: { [style]: e + 'em' } }
-                )),
-            ]
-        };
-    };
-
-    const initProps = {
+    const initProps: InitOptions = {
         height: props.height || '500px',
         language: 'pl',
         menubar: true,
         menu: {
-            ...defaultMenu, 
+            ...defaultMenu,
             view: { ...defaultMenu.view, items: defaultMenu.view.items + ' | contentMargin' }
         },
         plugins: initPropPlugins,
@@ -354,17 +340,18 @@ export const EditorTinyMCE = (props: {
         protect: [
             /<!--[\s\S]*?-->/g,
         ],
-        toolbar: `${variableOptions ? 'nocobaseVariables | ' : ''}${toolbar}`.split("\n"),
+        toolbar: `${metaTree ? 'nocobaseLiquid | ' : ''}${toolbar}`.split("\n"),
         style_formats_merge: true,
         style_formats: [
             {
                 title: 'Margin', items: [
-                    genFormat('All', 'm', 'margin'),
-                    genFormat('Top', 'mt', 'marginTop'),
-                    genFormat('Left', 'ml', 'marginLeft'),
-                    genFormat('Right', 'mr', 'marginRight'),
-                    genFormat('Bottom', 'mb', 'marginBottom'),
+                    generateFormat('All', 'm', 'margin'),
+                    generateFormat('Top', 'mt', 'marginTop'),
+                    generateFormat('Left', 'ml', 'marginLeft'),
+                    generateFormat('Right', 'mr', 'marginRight'),
+                    generateFormat('Bottom', 'mb', 'marginBottom'),
                     {
+                        //@ts-ignore
                         title: 'Special', items: [
                             { title: `mx-auto`, selector: '*', styles: { marginLeft: 'auto', marginRight: 'auto' } },
                         ]
@@ -373,11 +360,11 @@ export const EditorTinyMCE = (props: {
             },
             {
                 title: 'Padding', items: [
-                    genFormat('All', 'p', 'padding'),
-                    genFormat('Top', 'pt', 'paddingTop'),
-                    genFormat('Left', 'pl', 'paddingLeft'),
-                    genFormat('Right', 'pr', 'paddingRight'),
-                    genFormat('Bottom', 'pb', 'paddingBottom'),
+                    generateFormat('All', 'p', 'padding'),
+                    generateFormat('Top', 'pt', 'paddingTop'),
+                    generateFormat('Left', 'pl', 'paddingLeft'),
+                    generateFormat('Right', 'pr', 'paddingRight'),
+                    generateFormat('Bottom', 'pb', 'paddingBottom'),
                 ]
             },
         ],
@@ -409,36 +396,60 @@ export const EditorTinyMCE = (props: {
             onInit={(event, editor) => {
                 if (DEBUG) console.log(`EditorTinyMCE: onInit <EditorComponent />`);
 
-                // Set Resfs
-                editorRef.current = editor;
-                if (props.editorRef) props.editorRef.current = editor;
+                const initRefs = () => {
+                    editorRef.current = editor;
 
-                const initialContent = editor.getContent();
+                    if (props.editorRef) {
+                        props.editorRef.current = editor;
+                    }
+                };
+                const loadContent = () => {
+                    const initialContent = initialValue || value;
 
-                if (DEBUG) console.log(`EditorTinyMCE: initialContent`, initialContent);
+                    if (initialContent) {
+                        const { content, padding } = wrappedContent.extract(initialContent);
 
-                // Fix content
-                if (initialContent) {
-                    const { content, padding } = wrappedContent.extract(initialContent);
-                    
-                    if (DEBUG) console.log(`EditorTinyMCE: parse initialContent`, content, padding);
+                        if (DEBUG) console.log(`EditorTinyMCE: parse initialContent`, content, padding);
 
-                    if (content && padding) setTimeout(() => {
-                        editor.dom.setStyle(editor.getBody(), 'padding', padding);
-                        editor.setContent(content);
-                    });
-                }
+                        setTimeout(() => {
+                            if (padding) {
+                                editor.dom.setStyle(editor.getBody(), 'padding', padding);
+                            }
+
+                            editor.setContent(content);
+                        });
+                    }
+                };
+
+                initRefs();
+                loadContent();
             }}
-            // Value
-            value={value}
-            initialValue={initialValue}
             onEditorChange={handlerContantChange}
             // Mode
             disabled={disabled}
             readonly={readOnly}
             inline={inline}
         />
-        {filePickerProps.active ? <FilePicker key={'filepicker'} {...filePickerProps} /> : null}
-        {inline ? <style key={'inline-style'}>{`.tox.tox-tinymce-inline { z-index: 100 }`}</style> : null}
+        {!filePickerProps.active ? null : <FilePicker key={'filepicker'} {...filePickerProps} />}
+        {!inline ? null : <style key={'inline-style'}>{`.tox.tox-tinymce-inline { z-index: 100 }`}</style>}
+        {!metaTree ? null : <div
+            ref={liquidRef}
+            style={{
+                position: 'absolute',
+                top: '10px',
+                left: '10px',
+                zIndex: 1,
+                lineHeight: 0,
+            }}
+        >
+            <FlowContextSelector metaTree={metaTree} onChange={(value) => liquidCallback(value)}>
+                <Button
+                    type="default"
+                    style={{ fontStyle: 'italic', fontFamily: 'New York, Times New Roman, Times, serif' }}
+                >
+                    x
+                </Button>
+            </FlowContextSelector>
+        </div>}
     </>
 };
