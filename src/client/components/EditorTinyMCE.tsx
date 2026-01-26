@@ -1,13 +1,13 @@
 import React, { useState, useRef, useMemo, useCallback } from "react";
 import {
-    useAPIClient, usePlugin, useVariableOptions
+    useAPIClient, useVariableOptions
 } from '@nocobase/client';
 import { Editor as EditorComponent } from '@tinymce/tinymce-react';
 import { defaultMenu, defaultToolbar, RESOURCE_NAME, toolbarList, toolbarMap } from "../constants";
 import { FilePicker, FilePickerProps } from './FilePicker';
 import { URL_PUBLIC_LIB, isDev } from "../constants";
-import { Editor, TinyMCE } from "tinymce";
 import { wrappedContent } from "../utils";
+import { InitOptions } from "@tinymce/tinymce-react/lib/cjs/main/ts/components/Editor";
 
 const DEBUG = isDev();
 
@@ -24,6 +24,17 @@ function reactElementTextContent(element: React.ReactElement): string {
     return `${element}`;
 }
 
+const generateFormat = (title, t, style) => {
+    return {
+        selector: '*',
+        title, items: [
+            ...[0, 0.25, 0.5, 1, 1.5, 3].map((e, i) => (
+                { title: `${t}-${i}`, selector: '*', styles: { [style]: e + 'em' } }
+            )),
+        ]
+    };
+};
+
 export const EditorTinyMCE = (props: {
     fileCollection?: string,
     inline?: boolean,
@@ -38,20 +49,19 @@ export const EditorTinyMCE = (props: {
     ellipsis?: boolean,
     children?: React.JSX.Element,
     init?: { [key: string]: any },
-    editorRef?: React.MutableRefObject<Editor>,
+    editorRef?: React.MutableRefObject<EditorComponent['editor']>,
     scope?: ReturnType<typeof useVariableOptions>
 }) => {
     const { value, onChange, init = {}, initialValue, scope: variableOptions, fileCollection } = props;
     let { disabled, readOnly, inline, ellipsis } = props;
     const toolbar = props.toolbar || defaultToolbar;
-    const editorRef = useRef<Editor>(null);
+    const editorRef = useRef<EditorComponent['editor']>(null);
     const apiClient = useAPIClient();
     const [filePickerProps, setFilePickerProps] = useState<FilePickerProps>({ active: false, });
-    const fileManagerPlugin: any = usePlugin('@nocobase/plugin-file-manager');
 
     //#region Handlers
 
-    const handlerContantChange = (content: string, editor: Editor) => {
+    const handlerContantChange = useCallback((content: string, editor: EditorComponent['editor']) => {
         if (DEBUG) console.log(`EditorTinyMCE: handlerContantChange`, content);
 
         if (onChange) {
@@ -66,7 +76,7 @@ export const EditorTinyMCE = (props: {
                 }
             }
         }
-    };
+    }, []);
 
     const handlerFilePicker = useCallback((
         cb: (newUrl: string, meta?: {}) => void,
@@ -88,53 +98,30 @@ export const EditorTinyMCE = (props: {
         });
     }, []);
 
-    const handlerUpload: Parameters<TinyMCE['init']>[0]['images_upload_handler'] = useCallback((blobInfo, progress) => new Promise((resolve, reject) => {
+    const handlerUpload: InitOptions['images_upload_handler'] = useCallback((blobInfo, progress) => new Promise((resolve, reject) => {
         if (DEBUG) console.log(`EditorTinyMCE: handlerUpload`);
-    
-        apiClient.resource(RESOURCE_NAME).check({
-            fileCollectionName: fileCollection,
-        }).then(({ data: checkData }) => {
-            if (!checkData?.data?.isSupportToUploadFiles) {
+
+        const file = blobInfo.blob();
+        const formData = new FormData();
+
+        formData.append('file', file);
+        formData.append('fileCollection', fileCollection);
+        apiClient.request({
+            url: `${RESOURCE_NAME}:upload`,
+            method: 'post',
+            data: formData,
+        }).then(({ data }) => {
+            if (!data) {
                 editorRef.current.notificationManager.open({
-                    text: 'Upload is not support',
+                    text: 'Response data is empty',
                     type: 'error'
                 });
-                reject('Upload is not support');
                 return;
             }
 
-            const file = blobInfo.blob();
+            if (DEBUG) console.log(`EditorTinyMCE: data`, data);
 
-            fileManagerPlugin.uploadFile({
-                file,
-                fileCollectionName: fileCollection,
-                storageId: checkData?.data?.storage?.id,
-                storageType: checkData?.data?.storage?.type,
-                storageRules: checkData?.data?.storage?.rules,
-            }).then(({ data, errorMessage }) => {
-                if (errorMessage) {
-                    editorRef.current.notificationManager.open({
-                        text: errorMessage,
-                        type: 'error'
-                    });
-                    return;
-                }
-
-                if (!data) {
-                    editorRef.current.notificationManager.open({
-                        text: 'Response data is empty',
-                        type: 'error'
-                    });
-                    return;
-                }
-
-                resolve(data.url);
-            }, (error) => {
-                editorRef.current.notificationManager.open({
-                    text: error.message,
-                    type: 'error'
-                });
-            });
+            resolve(data.url);
         }, (error) => {
             editorRef.current.notificationManager.open({
                 text: error.message,
@@ -159,7 +146,7 @@ export const EditorTinyMCE = (props: {
         return listOfPlugins.filter((item, index, array) => array.indexOf(item) === index); // rm duplicates
     }, [toolbar]);
 
-    const editorSetup = useCallback((editor: Editor) => {
+    const editorSetup = useCallback<InitOptions['setup']>((editor: EditorComponent['editor']) => {
         if (DEBUG) console.log(`EditorTinyMCE: editorSetup`);
 
         toolbarList.forEach((item) => {
@@ -323,6 +310,7 @@ export const EditorTinyMCE = (props: {
         });
     }, []);
 
+
     //#endregion
 
     if (ellipsis || disabled) {
@@ -331,22 +319,12 @@ export const EditorTinyMCE = (props: {
         return <div className="mce-content-body" dangerouslySetInnerHTML={{ __html: value }} />
     }
 
-    const genFormat = (title, t, style) => {
-        return {
-            title, items: [
-                ...[0, 0.25, 0.5, 1, 1.5, 3].map((e, i) => (
-                    { title: `${t}-${i}`, selector: '*', styles: { [style]: e + 'em' } }
-                )),
-            ]
-        };
-    };
-
-    const initProps = {
+    const initProps: InitOptions = {
         height: props.height || '500px',
         language: 'pl',
         menubar: true,
         menu: {
-            ...defaultMenu, 
+            ...defaultMenu,
             view: { ...defaultMenu.view, items: defaultMenu.view.items + ' | contentMargin' }
         },
         plugins: initPropPlugins,
@@ -359,12 +337,13 @@ export const EditorTinyMCE = (props: {
         style_formats: [
             {
                 title: 'Margin', items: [
-                    genFormat('All', 'm', 'margin'),
-                    genFormat('Top', 'mt', 'marginTop'),
-                    genFormat('Left', 'ml', 'marginLeft'),
-                    genFormat('Right', 'mr', 'marginRight'),
-                    genFormat('Bottom', 'mb', 'marginBottom'),
+                    generateFormat('All', 'm', 'margin'),
+                    generateFormat('Top', 'mt', 'marginTop'),
+                    generateFormat('Left', 'ml', 'marginLeft'),
+                    generateFormat('Right', 'mr', 'marginRight'),
+                    generateFormat('Bottom', 'mb', 'marginBottom'),
                     {
+                        //@ts-ignore
                         title: 'Special', items: [
                             { title: `mx-auto`, selector: '*', styles: { marginLeft: 'auto', marginRight: 'auto' } },
                         ]
@@ -373,11 +352,11 @@ export const EditorTinyMCE = (props: {
             },
             {
                 title: 'Padding', items: [
-                    genFormat('All', 'p', 'padding'),
-                    genFormat('Top', 'pt', 'paddingTop'),
-                    genFormat('Left', 'pl', 'paddingLeft'),
-                    genFormat('Right', 'pr', 'paddingRight'),
-                    genFormat('Bottom', 'pb', 'paddingBottom'),
+                    generateFormat('All', 'p', 'padding'),
+                    generateFormat('Top', 'pt', 'paddingTop'),
+                    generateFormat('Left', 'pl', 'paddingLeft'),
+                    generateFormat('Right', 'pr', 'paddingRight'),
+                    generateFormat('Bottom', 'pb', 'paddingBottom'),
                 ]
             },
         ],
@@ -409,29 +388,34 @@ export const EditorTinyMCE = (props: {
             onInit={(event, editor) => {
                 if (DEBUG) console.log(`EditorTinyMCE: onInit <EditorComponent />`);
 
-                // Set Resfs
-                editorRef.current = editor;
-                if (props.editorRef) props.editorRef.current = editor;
+                const initRefs = () => {
+                    editorRef.current = editor;
 
-                const initialContent = editor.getContent();
+                    if (props.editorRef) {
+                        props.editorRef.current = editor;
+                    }
+                };
+                const loadContent = () => {
+                    const initialContent = initialValue || value;
 
-                if (DEBUG) console.log(`EditorTinyMCE: initialContent`, initialContent);
+                    if (initialContent) {
+                        const { content, padding } = wrappedContent.extract(initialContent);
 
-                // Fix content
-                if (initialContent) {
-                    const { content, padding } = wrappedContent.extract(initialContent);
-                    
-                    if (DEBUG) console.log(`EditorTinyMCE: parse initialContent`, content, padding);
+                        if (DEBUG) console.log(`EditorTinyMCE: parse initialContent`, content, padding);
 
-                    if (content && padding) setTimeout(() => {
-                        editor.dom.setStyle(editor.getBody(), 'padding', padding);
-                        editor.setContent(content);
-                    });
-                }
+                        setTimeout(() => {
+                            if (padding) {
+                                editor.dom.setStyle(editor.getBody(), 'padding', padding);
+                            }
+
+                            editor.setContent(content);
+                        });
+                    }
+                };
+
+                initRefs();
+                loadContent();
             }}
-            // Value
-            value={value}
-            initialValue={initialValue}
             onEditorChange={handlerContantChange}
             // Mode
             disabled={disabled}

@@ -15,10 +15,6 @@ import { useField } from '@formily/react';
 import { EditorTinyMCE } from './components/EditorTinyMCE';
 import { HtmlBlockTinyMCE } from './components/HtmlBlockTinyMCE';
 import { URL_PUBLIC_LIB } from "./constants";
-//@ts-ignore
-import tinyPkg from 'tinymce/package.json';
-
-tinyPkg.version;
 
 export class PluginFieldHtmlTinymceClient extends Plugin {
   async load() {
@@ -69,6 +65,8 @@ export class PluginFieldHtmlTinymceClient extends Plugin {
         CSI.add(key, {
           title: '{{t("htmlTinyMCE")}}',
           Component: 'HtmlBlockTinyMCEInitializer',
+          'x-component-props': {},
+          'x-decorator-props': {},
         });
       }
     };
@@ -89,17 +87,21 @@ export class PluginFieldHtmlTinymceClient extends Plugin {
           {...itemConfig}
           icon={<PicRightOutlined />}
           onClick={() => {
-            insert({
-              type: 'void',
-              'x-settings': 'blockSettings:htmlTinyMCE',
-              'x-decorator': 'FormItem',
-              'x-decorator-props': {
-                name: 'htmlTinyMCE',
-              },
-              'x-component': 'HtmlBlcokTinyMCE',
-              'x-component-props': {},
-              'x-editable': false,
-            });
+            try {
+              insert({
+                type: 'void',
+                'x-settings': 'blockSettings:htmlTinyMCE',
+                'x-decorator': 'FormItem',
+                'x-decorator-props': {
+                  name: 'htmlTinyMCE',
+                },
+                'x-component': 'HtmlBlockTinyMCE',
+                'x-component-props': {},
+                'x-editable': false,
+              });
+            } catch (error) {
+              console.log('HtmlBlockTinyMCEInitializer', error);
+            }
           }}
         />
       };
@@ -122,6 +124,9 @@ export class PluginFieldHtmlTinymceClient extends Plugin {
               const field = useField();
               const { t } = useTranslation();
               const { dn } = useDesignable();
+
+              console.log('useComponentProps', { field, dn });
+
               return {
                 title: t('Edit html'),
                 onClick: () => {
@@ -147,6 +152,8 @@ export class PluginFieldHtmlTinymceClient extends Plugin {
                 removeParentsIfNoChildren: true,
                 breakRemoveOn: {
                   'x-component': 'Grid',
+                  'x-component-props': {},
+                  'x-decorator-props': {},
                 },
               };
             },

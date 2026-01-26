@@ -22,6 +22,6 @@ export const wrappedContent = {
         return { content, padding };
     },
     create(content: string, padding: string) {
-        return padding ? `<section style="padding:${padding};">${content}</section>` : content;
+        return padding ? `<section style="padding: ${padding};">\n${content}\n</section>` : content;
     }
 };

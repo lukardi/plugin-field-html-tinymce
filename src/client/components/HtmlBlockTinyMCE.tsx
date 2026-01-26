@@ -7,11 +7,11 @@ import {
   useVariableOptions, useCollectionRecord, replaceVariableValue,
   getRenderContent
 } from '@nocobase/client';
+import { Editor as EditorComponent } from '@tinymce/tinymce-react';
 import { useField, useFieldSchema } from '@formily/react';
 import { defaultToolbar } from "../constants";
 import { EditorTinyMCE } from './EditorTinyMCE';
 import { URL_PUBLIC_LIB } from "../constants";
-import { Editor } from "tinymce";
 import { wrappedContent } from "../utils";
 
 export const HtmlBlockTinyMCE = (props) => {
@@ -30,7 +30,7 @@ export const HtmlBlockTinyMCE = (props) => {
     });
     const variables = useVariables();
     const localVariables = useLocalVariables();
-    const refEditor = useRef<Editor>(null);
+    const refEditor = useRef<EditorComponent['editor']>(null);
     const [state, setState] = useState<{ loading: boolean }>({ loading: true });
 
     //#region View content
