@@ -15,6 +15,7 @@ import { useField } from '@formily/react';
 import { EditorTinyMCE } from './components/EditorTinyMCE';
 import { HtmlBlockTinyMCE } from './components/HtmlBlockTinyMCE';
 import { URL_PUBLIC_LIB } from "./constants";
+import { SchemaSettingsFileCollectionItem } from "./SchemaSettingsFileCollectionItem";
 
 export class PluginFieldHtmlTinymceClient extends Plugin {
   async load() {
@@ -30,6 +31,13 @@ export class PluginFieldHtmlTinymceClient extends Plugin {
       HtmlTinyMCE: EditorTinyMCE, // to remove
     });
     this.app.dataSourceManager.addFieldInterfaces([HtmlTinyMceFieldInterface]);
+
+    // Design mode: Table column settings, add ellipsis
+    const tinyMCESettings = new SchemaSettings({
+      name: 'fieldSettings:component:EditorTinyMCE',
+      items: this.schemaSettingsManager.get("fieldSettings:component:Input")?.options.items.filter((item) => item.name === "ellipsis"),
+    });
+    this.schemaSettingsManager.add(tinyMCESettings);
   }
 
   loadDesignBlock() {
@@ -125,8 +133,6 @@ export class PluginFieldHtmlTinymceClient extends Plugin {
               const { t } = useTranslation();
               const { dn } = useDesignable();
 
-              console.log('useComponentProps', { field, dn });
-
               return {
                 title: t('Edit html'),
                 onClick: () => {
@@ -135,6 +141,10 @@ export class PluginFieldHtmlTinymceClient extends Plugin {
                 },
               };
             },
+          },
+          {
+            name: 'setTheDefaultStorage',
+            Component: SchemaSettingsFileCollectionItem,
           },
           {
             name: 'setTheBlockHeight',

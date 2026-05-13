@@ -1,7 +1,7 @@
 {
   "name": "@lukardi/plugin-field-html-tinymce",
   "displayName": "Lukardi: TinyMCE Field",
-  "version": "0.2.12",
+  "version": "0.2.17",
   "nocoVersions": [
     "1.7.0",
     "1.8.0",
@@ -10,6 +10,7 @@
   "main": "dist/server/index.js",
   "dependencies": {
     "@tinymce/tinymce-react": "^6.3.0",
+    "js-sha256": "^0.11.1",
     "tar": "^7.5.2"
   },
   "peerDependencies": {

@@ -28,6 +28,7 @@ export const HtmlBlockTinyMCE = (props) => {
         uiSchema: schema,
         noDisabled: true,
     });
+    const fileCollection = schema?.['x-component-props']?.fileCollection;
     const variables = useVariables();
     const localVariables = useLocalVariables();
     const refEditor = useRef<EditorComponent['editor']>(null);
@@ -107,6 +108,7 @@ export const HtmlBlockTinyMCE = (props) => {
         {field?.editable
             ? <>
                 <EditorTinyMCE
+                    fileCollection={fileCollection}
                     editorRef={refEditor}
                     toolbar={`${defaultToolbar} | code`}
                     initialValue={content}

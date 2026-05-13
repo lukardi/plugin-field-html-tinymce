@@ -3,13 +3,14 @@ import crypto from 'node:crypto';
 import path from 'node:path';
 import os from 'node:os';
 import Application, { Plugin } from '@nocobase/server';
-import { NAMESPACE, RESOURCE_NAME } from './constant';
+import { createRedirectUrl, getParam, NAMESPACE, RESOURCE_NAME } from './constant';
 import { Context, Next } from '@nocobase/actions';
 import * as tar from 'tar';
 import { pipeline } from 'stream/promises';
 import { Model } from '@nocobase/database';
 import FileManagerPlugin, { AttachmentModel } from '@nocobase/plugin-file-manager';
 import { koaMulter as multer } from '@nocobase/utils';
+import { sha256 } from 'js-sha256';
 
 export class PluginFieldHtmlTinymceServer extends Plugin {
   async getTiny() {
@@ -38,9 +39,37 @@ export class PluginFieldHtmlTinymceServer extends Plugin {
   }
 
   async createResource() {
+    const fileManager = this.app.pm.get(FileManagerPlugin);
+
     this.app.resourceManager.define({
       name: RESOURCE_NAME,
       actions: {
+        /**
+         * /api/tinymce:file?id=123&cn=attachment -> soft redirect
+         */
+        file: async (context: Context, next: Next) => {
+          const {
+            [getParam['recordId']]: recordId,
+            [getParam['collectionKey']]: collectionKey,
+            [getParam['hash']]: hash
+          } = context.action.params;
+
+          try {
+            const repo = this.db.getCollection(collectionKey).repository;
+            const record = await repo.findOne({ filterByTk: recordId });
+
+            if (!record) throw new Error('Not Found');
+            if (hash !== sha256(record.filename)) throw new Error('Not Found');
+
+            const url = await fileManager.getFileURL(record);
+
+            context.redirect(url);
+          } catch (error) {
+            context.throw(404);
+          }
+
+          await next();
+        },
         upload: async (context: Context, next: Next) => {
           context.withoutDataWrapping = true;
 
@@ -59,9 +88,9 @@ export class PluginFieldHtmlTinymceServer extends Plugin {
           }
 
           const { file } = context;
-          const { fileCollection } = context.request.body as any;
+          const { fileCollection, defaultStorage } = context.request.body as any;
 
-          console.dir({context, fileCollection});
+          //console.dir({context, fileCollection, defaultStorage});
 
           if (!file) {
             return context.throw(400, 'file validation failed');
@@ -87,31 +116,14 @@ export class PluginFieldHtmlTinymceServer extends Plugin {
           const fileManager = this.app.pm.get(FileManagerPlugin);
 
           try {
-            if (fileCollection) {
-              const record: Model<AttachmentModel> = await fileManager.createFileRecord({
-                collectionName: fileCollection,
-                filePath: filePath,
-                values: { meta: { tinyMCEUploader: true } }
-              });
+            const record: Model<AttachmentModel> = await fileManager.createFileRecord({
+              collectionName: fileCollection || 'attachments',
+              filePath: filePath,
+              values: { meta: { tinyMCEUploader: true } }
+            });
 
-              record.url = await fileManager.getFileURL(record as any);
-              context.body = record;
-            } else {
-              const storages = Array.from(fileManager.storagesCache.values());
-              const storage = storages.find((item) => item.type === 'local');
-
-              if (!storage) {
-                throw new Error('Local storage is not avaiable');
-              }
-
-              const attachment: AttachmentModel = await fileManager.uploadFile({
-                filePath: filePath,
-                storageName: storage.name
-              });
-
-              attachment.url = await fileManager.getFileURL(attachment);
-              context.body = attachment;
-            }
+            record.url = createRedirectUrl(record.id, fileCollection || 'attachments', record.filename);
+            context.body = record;
           } catch (error) {
             throw error;
           } finally {
@@ -124,6 +136,7 @@ export class PluginFieldHtmlTinymceServer extends Plugin {
     });
 
     this.app.acl.allow(RESOURCE_NAME, ['upload'], 'loggedIn');
+    this.app.acl.allow(RESOURCE_NAME, ['file'], 'public');
   }
 
   async load() {
