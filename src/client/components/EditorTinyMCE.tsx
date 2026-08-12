@@ -1,16 +1,13 @@
 import React, { useState, useRef, useMemo, useCallback, useEffect } from "react";
-import {
-  useAPIClient, useVariableOptions
-} from '@nocobase/client';
+import { useAPIClient, useVariableOptions } from '@nocobase/client';
 import { Popover } from 'antd';
 import { Editor as EditorComponent } from '@tinymce/tinymce-react';
 import { defaultMenu, defaultToolbar, RESOURCE_NAME, toolbarList, toolbarMap } from "../constants";
 import { FilePicker, FilePickerProps } from './FilePicker';
-import { URL_PUBLIC_LIB, isDev } from "../constants";
+import { URL_PUBLIC_LIB, DEBUG } from "../constants";
 import { wrappedContent } from "../utils";
 import { InitOptions } from "@tinymce/tinymce-react/lib/cjs/main/ts/components/Editor";
-
-const DEBUG = isDev();
+import { extensionFileIntegration } from "../extensions/fileIntegration";
 
 const convertToText = (content: string) => {
   let temp = document.createElement('div');
@@ -56,7 +53,7 @@ const generateFormat = (title, t, style) => {
   };
 };
 
-export const EditorTinyMCE = (props: {
+export type EditorTinyMCEProps = {
   fileCollection?: string,
   inline?: boolean,
   height?: string,
@@ -72,7 +69,8 @@ export const EditorTinyMCE = (props: {
   init?: { [key: string]: any },
   editorRef?: React.MutableRefObject<EditorComponent['editor']>,
   scope?: ReturnType<typeof useVariableOptions>
-}) => {
+};
+export const EditorTinyMCE = (props: EditorTinyMCEProps) => {
   const { value, onChange, init = {}, initialValue, scope: variableOptions, fileCollection } = props;
   let { disabled, readOnly, inline } = props;
   const toolbar = props.toolbar || defaultToolbar;
@@ -111,63 +109,6 @@ export const EditorTinyMCE = (props: {
       }
     }
   }, []);
-
-  const handlerFilePicker = useCallback((
-    cb: (newUrl: string, meta?: {}) => void,
-    currentUrl: string,
-    meta: { fieldname: string, fieldtype: string }
-  ) => {
-    if (DEBUG) console.log(`EditorTinyMCE: handlerFilePicker`);
-
-    setFilePickerProps({
-      active: true,
-      current: currentUrl,
-      fileCollection,
-      selectFile: (newUrl: string) => {
-        cb(newUrl);
-        setFilePickerProps({ active: false });
-        editorRef.current?.focus();
-      },
-      onClose: () => {
-        setFilePickerProps({ active: false });
-        editorRef.current?.focus();
-      }
-    });
-  }, []);
-
-  const handlerUpload: InitOptions['images_upload_handler'] = useCallback((blobInfo, progress) => new Promise((resolve, reject) => {
-    if (DEBUG) console.log(`EditorTinyMCE: handlerUpload`);
-
-    const file = blobInfo.blob();
-    const formData = new FormData();
-
-    formData.append('file', file);
-    if (fileCollection) {
-      formData.append('fileCollection', fileCollection);
-    }
-    apiClient.request({
-      url: `${RESOURCE_NAME}:upload`,
-      method: 'post',
-      data: formData,
-    }).then(({ data }) => {
-      if (!data) {
-        editorRef.current.notificationManager.open({
-          text: 'Response data is empty',
-          type: 'error'
-        });
-        return;
-      }
-
-      if (DEBUG) console.log(`EditorTinyMCE: data`, data);
-
-      resolve(data.url);
-    }, (error) => {
-      editorRef.current.notificationManager.open({
-        text: error.message,
-        type: 'error'
-      });
-    });
-  }), [apiClient, fileCollection]);
 
   //#endregion
   //#region Setup
@@ -314,7 +255,7 @@ export const EditorTinyMCE = (props: {
             type: 'menuitem',
             text: item.getLabel(),
             enabled: item.isEnabled(),
-            onAction: () => editor.insertContent(`{{${item.getPathKey()}}}`)
+            onAction: () => editor.insertContent(`<var>${item.getPathKey()}</var>`)
           });
         }
 
@@ -347,6 +288,18 @@ export const EditorTinyMCE = (props: {
       onAction: () => editor.execCommand('contentMargin'),
       context: 'any'
     });
+
+    editor.on('BeforeSetContent', (e) => {
+      console.log('BeforeSetContent', e);
+      e.content = e.content.replace(/<!--{{(.*?)}}-->/g, '<!--{#{$1}#}-->');
+      e.content = e.content.replace(/{{(.*?)}}/g, '<var>$1</var>');
+    });
+
+    editor.on('GetContent', (e) => {
+      console.log('GetContent', e);
+      e.content = e.content.replace(/<!--{#{(.*?)}#}-->/g, '<!--{{$1}}-->');
+      e.content = e.content.replace(/<var>(.*?)<\/var>/g, '{{$1}}');
+    });
   }, []);
 
   useEffect(() => {
@@ -368,49 +321,6 @@ export const EditorTinyMCE = (props: {
       setText(convertToText(value || ''));
     }
   }, [value, ellipsis]);
-
-  //#endregion
-
-  if (disabled != false) {
-    if (DEBUG) console.log(`EditorTinyMCE: render content`);
-
-    if (ellipsis) {
-      return <Popover
-        open={popoverVisible}
-        onOpenChange={(visible: boolean) => {
-          setPopoverVisible(ellipsis && visible);
-        }}
-        content={<div style={{ maxWidth: 500, maxHeight: 400, overflowY: 'auto' }}>
-          <div
-            className="mce-content-body mce-content-preview"
-            dangerouslySetInnerHTML={{ __html: value }}
-          />
-        </div>}
-      >
-        <div
-          ref={refPreview}
-          style={{
-            overflow: 'hidden',
-            overflowWrap: 'break-word',
-            textOverflow: 'ellipsis',
-            whiteSpace: 'nowrap',
-            wordBreak: 'break-all',
-          }}
-          onMouseEnter={(e) => {
-            const el = e.target as any;
-            const isShowTooltips = isOverflowTooltip();
-            if (isShowTooltips) {
-              setEllipsis(el.scrollWidth >= el.clientWidth);
-            }
-          }}
-        >
-          {text}
-        </div>
-      </Popover>
-    }
-
-    return <div className="mce-content-body" dangerouslySetInnerHTML={{ __html: value }} />;
-  }
 
   const initProps: InitOptions = {
     height: props.height || '500px',
@@ -451,21 +361,73 @@ export const EditorTinyMCE = (props: {
           generateFormat('Right', 'pr', 'paddingRight'),
           generateFormat('Bottom', 'pb', 'paddingBottom'),
         ]
-      },
+      }
     ],
-    // url
-    convert_urls: false,
-    relative_urls: false,
-    // upload
-    images_upload_base_path: '/',
-    file_picker_types: 'file image media',
-    file_picker_callback: handlerFilePicker,
-    images_upload_handler: handlerUpload,
-    automatic_uploads: false,
-    paste_data_images: true,
+    // CMD
+    extended_valid_elements: 'cmd[*],var[*]',
+    custom_elements: 'cmd,var',
+    content_style: `
+      cmd {
+        background: #ffefc1;
+        border: 1px dashed orange;
+        padding: 2px 4px;
+        display: inline-block;
+      }
+      var {
+        background: #c1fffc;
+        border: 1px dashed orange;
+        padding: 2px 4px;
+        display: inline-block;
+      }
+    `,
     // override
     ...init,
   };
+
+  const { renderFilePicker } = extensionFileIntegration(props, editorRef, initProps);
+
+  //#endregion
+
+  if (disabled != false) {
+    if (DEBUG) console.log(`EditorTinyMCE: render content`);
+
+    if (ellipsis) {
+      return <Popover
+        open={popoverVisible}
+        onOpenChange={(visible: boolean) => {
+          setPopoverVisible(ellipsis && visible);
+        }}
+        content={<div style={{ maxWidth: 500, maxHeight: 400, overflowY: 'auto' }}>
+          <div
+            className="mce-content-body mce-content-preview"
+            dangerouslySetInnerHTML={{ __html: value || '' }}
+          />
+        </div>}
+      >
+        <div
+          ref={refPreview}
+          style={{
+            overflow: 'hidden',
+            overflowWrap: 'break-word',
+            textOverflow: 'ellipsis',
+            whiteSpace: 'nowrap',
+            wordBreak: 'break-all',
+          }}
+          onMouseEnter={(e) => {
+            const el = e.target as any;
+            const isShowTooltips = isOverflowTooltip();
+            if (isShowTooltips) {
+              setEllipsis(el.scrollWidth >= el.clientWidth);
+            }
+          }}
+        >
+          {text}
+        </div>
+      </Popover>
+    }
+
+    return <div className="mce-content-body" dangerouslySetInnerHTML={{ __html: value || '' }} />;
+  }
 
   if (DEBUG) console.log(`EditorTinyMCE: render editor`);
 
@@ -484,6 +446,7 @@ export const EditorTinyMCE = (props: {
         if (DEBUG) console.log(`EditorTinyMCE: onInit <EditorComponent />`);
 
         const initRefs = () => {
+          //@ts-ignore
           editorRef.current = editor;
 
           if (props.editorRef) {
@@ -508,6 +471,24 @@ export const EditorTinyMCE = (props: {
           }
         };
 
+        editor.schema.addCustomElements({
+          cmd: {
+            extends: 'div',
+            attributes: ['*'],
+            children: ['@phrasing']
+          },
+          var: {
+            extends: 'span',
+            attributes: ['*'],
+            children: ['@phrasing']
+          }
+        });
+        editor.schema.addValidChildren('ul[cmd|li]');
+        editor.schema.addValidChildren('ol[cmd|li]');
+
+        console.log(['isValidChild', 'tbody', 'cmd'], editor.schema.isValidChild('tbody', 'cmd'));
+        console.log(editor.schema);
+
         initRefs();
         loadContent();
       }}
@@ -517,10 +498,7 @@ export const EditorTinyMCE = (props: {
       readonly={readOnly}
       inline={inline}
     />
-    {!filePickerProps.active ? null : <FilePicker
-      key={'filepicker'}
-      {...filePickerProps}
-    />}
+    {renderFilePicker()}
     {inline ? <style key={'inline-style'}>{`.tox.tox-tinymce-inline { z-index: 100 }`}</style> : null}
   </>
 };

@@ -15,7 +15,9 @@ export const NAMESPACE_BLOCK_STORAGE = `${NAMESPACE}-block.html-storage`;
 export function generateNTemplate(key: string) {
   return tval(key, { ns: NAMESPACE })
 }
-export const RESOURCE_NAME = 'tinymce';
+export const RESOURCE_MAIN = 'tinymce';
+export const RESOURCE_TEMPLATE = 'tinymceTemplate';
+export const RESOURCE_NAME = RESOURCE_MAIN;
 
 export const getParam = {
   recordId: 'id',
@@ -24,5 +26,5 @@ export const getParam = {
 } as const;
 
 export const createRedirectUrl = (id: number, collectionKey: string, filename: string) => {
-  return `/api/${RESOURCE_NAME}:file?${getParam['recordId']}=${id}&${getParam['collectionKey']}=${collectionKey}&${getParam['hash']}=${sha256(filename)}`;
+  return `/api/${RESOURCE_MAIN}:file?${getParam['recordId']}=${id}&${getParam['collectionKey']}=${collectionKey}&${getParam['hash']}=${sha256(filename)}`;
 };

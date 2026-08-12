@@ -82,7 +82,7 @@ export const defaultFormats = [
       { title: 'Right', format: 'alignright' },
       { title: 'Justify', format: 'alignjustify' }
     ]
-  }
+  },
 ];
 
 export const defaultMenu = {
@@ -97,6 +97,7 @@ export const defaultMenu = {
 };
 
 export const isDev = () => global._?.name === 'lodash';
+export const DEBUG = isDev();
 export const URL_PUBLIC_LIB = isDev()
   ? '/static/plugins/@lukardi/plugin-field-html-tinymce/src/client/lib/'
   : '/static/plugins/@lukardi/plugin-field-html-tinymce/dist/client/lib/';

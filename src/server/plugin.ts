@@ -3,7 +3,7 @@ import crypto from 'node:crypto';
 import path from 'node:path';
 import os from 'node:os';
 import Application, { Plugin } from '@nocobase/server';
-import { createRedirectUrl, getParam, NAMESPACE, RESOURCE_NAME } from './constant';
+import { createRedirectUrl, getParam, NAMESPACE, RESOURCE_NAME as RESOURCE_MAIN } from './constant';
 import { Context, Next } from '@nocobase/actions';
 import * as tar from 'tar';
 import { pipeline } from 'stream/promises';
@@ -11,6 +11,8 @@ import { Model } from '@nocobase/database';
 import FileManagerPlugin, { AttachmentModel } from '@nocobase/plugin-file-manager';
 import { koaMulter as multer } from '@nocobase/utils';
 import { sha256 } from 'js-sha256';
+import { CollectionRepository } from '@nocobase/plugin-data-source-main';
+import { APIClient } from '@nocobase/client';
 
 export class PluginFieldHtmlTinymceServer extends Plugin {
   async getTiny() {
@@ -42,7 +44,7 @@ export class PluginFieldHtmlTinymceServer extends Plugin {
     const fileManager = this.app.pm.get(FileManagerPlugin);
 
     this.app.resourceManager.define({
-      name: RESOURCE_NAME,
+      name: RESOURCE_MAIN,
       actions: {
         /**
          * /api/tinymce:file?id=123&cn=attachment -> soft redirect
@@ -78,7 +80,7 @@ export class PluginFieldHtmlTinymceServer extends Plugin {
           try {
             // NOTE: empty next and invoke after success
             await upload(context, () => {});
-          } catch (err) {
+          } catch (err: any) {
             if (err.name === 'MulterError') {
               return context.throw(400, err);
             }
@@ -135,16 +137,46 @@ export class PluginFieldHtmlTinymceServer extends Plugin {
       },
     });
 
-    this.app.acl.allow(RESOURCE_NAME, ['upload'], 'loggedIn');
-    this.app.acl.allow(RESOURCE_NAME, ['file'], 'public');
+    this.app.acl.allow(RESOURCE_MAIN, ['upload'], 'loggedIn');
+    this.app.acl.allow(RESOURCE_MAIN, ['file'], 'public');
+  }
+
+  async loadDbs() {
+    const db = this.app.db;
+    const collectionDir = path.join(__dirname, 'collections');
+
+    for (let dirItem of await fs.readdir(collectionDir, { withFileTypes: true })) {
+      if (dirItem.name.match(/\.(ts|js)$/) && !dirItem.name.includes('.d.ts')) {
+        let schema = (await import(`./collections/${dirItem.name}`)).default;
+
+        if (dirItem.name.match(/\.js$/)) {
+          schema = schema.default;
+        }
+
+        if (!db.collections.has(schema.name)) {
+          db.collection(schema);
+        }
+      }
+    }
+
+    const repo = this.db.getRepository<CollectionRepository>('collections');
+    
+    if (repo) {
+      await repo.db2cm('tinymceTemplates');
+    }
+  }
+
+  async install() {
+    await this.loadDbs();
   }
 
   async load() {
+    await this.loadDbs();
     await this.getTiny();
     await this.createResource();
   }
 
-  async uploadFile(options?: {
+  async uploadFile(options: {
     file: File;
     fileCollectionName?: string;
     storageType?: string;
@@ -154,7 +186,7 @@ export class PluginFieldHtmlTinymceServer extends Plugin {
       size: number;
     };
   }): Promise<{ errorMessage?: string; data?: any }> {
-    const app: Application & { apiClient } = this.app as any;
+    const app: Application & { apiClient: APIClient } = this.app as any;
 
     try {
       const formData = new FormData();
@@ -170,7 +202,7 @@ export class PluginFieldHtmlTinymceServer extends Plugin {
       return {
         data: res.data?.data,
       };
-    } catch (error) {
+    } catch (error: any) {
       return {
         errorMessage: error.message,
       };
